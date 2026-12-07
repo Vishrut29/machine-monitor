@@ -2,7 +2,7 @@
 
 A real-time, wireless predictive maintenance and vibration monitoring system built with an **ESP32**, **MPU6050 accelerometer**, **native ESP-IDF (v5.5)**, **Cloud MQTT**, and a single-file **live web dashboard**.
 
-**Live Dashboard:** `https://your-username.github.io/fan-monitor/`
+**Live Dashboard:** `https://vishrut29.github.io/fan-monitor/`
 
 ---
 
