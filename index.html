@@ -1,750 +1,764 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Fan Monitor</title>
-
-  <!-- Typography: Inter & JetBrains Mono -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-
-  <!-- Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Inter', 'system-ui', 'sans-serif'],
-            mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
-          },
-        },
-      },
-    };
-  </script>
-
-  <!-- MQTT.js & Chart.js -->
+  <title>Machine Monitor</title>
   <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: #0d1017;
+      --surface: #151923;
+      --border: #252b3b;
+      --text: #eef2f7;
+      --muted: #8b95a7;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --blue: #3b82f6;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px;
+    }
+
+    .container {
+      max-width: 920px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* Header */
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand h1 {
+      font-size: 1.25rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .brand p {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+
+    .status-pill.waiting .dot { background: var(--amber); }
+    .status-pill.waiting { color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); }
+
+    .status-pill.online .dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .status-pill.online { color: #86efac; border-color: rgba(34, 197, 94, 0.35); }
+
+    .status-pill.offline .dot { background: var(--red); }
+    .status-pill.offline { color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); }
+
+    .icon-btn {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1rem;
+      transition: border-color 0.15s, color 0.15s;
+    }
+
+    .icon-btn:hover { color: var(--text); border-color: #3b445e; }
+    .icon-btn.active { color: var(--blue); border-color: rgba(59, 130, 246, 0.5); }
+
+    /* Warning Banner */
+    .alert-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+    }
+
+    .alert-banner.show { display: flex; }
+
+    .alert-banner.warning {
+      background: rgba(245, 158, 11, 0.12);
+      border-color: rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+    }
+
+    .alert-banner.critical {
+      background: rgba(239, 68, 68, 0.15);
+      border-color: rgba(239, 68, 68, 0.55);
+      color: #fecaca;
+      animation: pulse 1.6s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.25); }
+      50% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
+    }
+
+    .alert-text strong { display: block; font-size: 0.92rem; }
+    .alert-text span { font-size: 0.82rem; opacity: 0.9; }
+
+    .dismiss-btn {
+      background: rgba(255, 255, 255, 0.1);
+      color: inherit;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    /* Metric Cards */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+    }
+
+    @media (max-width: 640px) {
+      .metrics-grid { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+
+    .metric-label {
+      font-size: 0.78rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .state-tag {
+      font-size: 0.7rem;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: #1f2535;
+      color: var(--muted);
+    }
+
+    .state-tag.ok { background: rgba(34, 197, 94, 0.15); color: #86efac; }
+    .state-tag.warn { background: rgba(245, 158, 11, 0.15); color: #fcd34d; }
+    .state-tag.crit { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+
+    .metric-value {
+      font-size: 2rem;
+      font-weight: 700;
+      margin-top: 8px;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .metric-unit {
+      font-size: 0.9rem;
+      font-weight: 500;
+      color: var(--muted);
+      margin-left: 4px;
+    }
+
+    /* Chart Card */
+    .chart-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+
+    .chart-header h2 {
+      font-size: 0.92rem;
+      font-weight: 600;
+    }
+
+    .last-seen {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .chart-box {
+      position: relative;
+      height: 290px;
+      width: 100%;
+    }
+
+    /* Settings Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+
+    .modal-backdrop.open { display: flex; }
+
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      width: 100%;
+      max-width: 420px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .modal h3 { font-size: 1rem; font-weight: 600; }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .field label {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .field input {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 9px 11px;
+      border-radius: 7px;
+      font-size: 0.88rem;
+    }
+
+    .field-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 4px;
+    }
+
+    .btn {
+      padding: 8px 14px;
+      border-radius: 7px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+    }
+
+    .btn.primary {
+      background: var(--blue);
+      border-color: var(--blue);
+      color: #fff;
+    }
+  </style>
 </head>
-<body class="bg-slate-950 text-slate-100 font-sans antialiased min-h-screen flex flex-col selection:bg-sky-500/30">
-
-  <!-- Toast Container (replaces alert/confirm) -->
-  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
-
-  <!-- Main Centered Container -->
-  <div class="w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 flex-1 flex flex-col gap-6">
-
-    <!-- 1. Minimal Header -->
-    <header class="flex items-center justify-between gap-4">
-      <div class="flex items-center gap-3.5">
-        <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-slate-100">
-          Fan Monitor
-        </h1>
-        <!-- Live Connection Pill -->
-        <div id="conn-pill" class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-slate-900 border border-slate-800 text-amber-400">
-          <span id="conn-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-          <span id="conn-text">Connecting...</span>
-        </div>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <h1>Machine Monitor</h1>
+        <p>Live Fan Vibration &amp; RPM Telemetry</p>
       </div>
-
-      <!-- Right Icon Buttons: Sound Mute/Unmute & Settings Gear -->
-      <div class="flex items-center gap-2">
-        <button id="btn-sound" type="button" title="Mute / Unmute Alert Sound"
-          class="p-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-slate-100 transition cursor-pointer">
-          <!-- Sound ON icon -->
-          <svg id="icon-sound-on" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072M18.364 5.636a9 9 0 010 12.728M11 5L6 9H2v6h4l5 4V5z" />
-          </svg>
-          <!-- Sound OFF icon -->
-          <svg id="icon-sound-off" class="w-4 h-4 hidden text-slate-500" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
-            <path stroke-linecap="round" stroke-linejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
-          </svg>
-        </button>
-
-        <button id="btn-settings" type="button" title="Server & Threshold Settings"
-          class="p-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-slate-100 transition cursor-pointer">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-          </svg>
-        </button>
+      <div class="header-actions">
+        <div id="statusPill" class="status-pill waiting">
+          <span class="dot"></span>
+          <span id="statusText">Connecting...</span>
+        </div>
+        <button id="soundBtn" class="icon-btn" title="Toggle alert sound" aria-label="Toggle alert sound">🔇</button>
+        <button id="settingsBtn" class="icon-btn" title="Server settings" aria-label="Server settings">⚙️</button>
       </div>
     </header>
 
-    <!-- 2. Dynamic Warning Banner -->
-    <section id="status-banner" class="rounded-2xl px-5 py-4 bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-4 transition-colors duration-200">
-      <div class="flex items-center gap-3.5 min-w-0">
-        <span id="banner-dot" class="w-2.5 h-2.5 rounded-full bg-slate-500 shrink-0"></span>
-        <div class="min-w-0">
-          <p id="banner-title" class="text-sm font-medium text-slate-200 truncate">
-            Fan Idle — Waiting for motion
-          </p>
-          <p id="banner-sub" class="text-xs text-slate-400 truncate mt-0.5 hidden"></p>
+    <div id="alertBanner" class="alert-banner">
+      <div class="alert-text">
+        <strong id="alertTitle">Warning</strong>
+        <span id="alertMsg">Abnormal vibration detected.</span>
+      </div>
+      <button id="dismissAlert" class="dismiss-btn">Dismiss</button>
+    </div>
+
+    <section class="metrics-grid">
+      <div class="card">
+        <div class="metric-label">
+          <span>Fan Speed</span>
+          <span id="fanStateTag" class="state-tag">STANDBY</span>
+        </div>
+        <div class="metric-value">
+          <span id="valRpm">--</span><span class="metric-unit">RPM</span>
         </div>
       </div>
 
-      <button id="btn-dismiss" type="button"
-        class="hidden shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium bg-black/25 hover:bg-black/40 border border-white/15 text-white transition cursor-pointer">
-        Acknowledge
-      </button>
-    </section>
-
-    <!-- 3. Three Large Live Metric Cards -->
-    <section class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-      <!-- Card 1: Fan Speed (RPM) -->
-      <div class="rounded-2xl p-6 bg-slate-900/70 border border-slate-800/90 flex flex-col justify-between">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Fan Speed</span>
-          <span id="rpm-sub" class="text-xs font-medium text-slate-500"></span>
+      <div class="card">
+        <div class="metric-label">
+          <span>Vibration RMS</span>
+          <span id="vibStateTag" class="state-tag">--</span>
         </div>
-        <div class="mt-4 flex items-baseline gap-2">
-          <span id="val-rpm" class="text-4xl font-semibold font-mono tracking-tight text-slate-100">--</span>
-          <span class="text-sm font-mono text-slate-500">RPM</span>
+        <div class="metric-value">
+          <span id="valRms">--</span><span class="metric-unit">g</span>
         </div>
       </div>
 
-      <!-- Card 2: Vibration (RMS g) -->
-      <div class="rounded-2xl p-6 bg-slate-900/70 border border-slate-800/90 flex flex-col justify-between">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Vibration</span>
-          <span id="rms-sub" class="text-xs font-mono text-slate-500">RMS</span>
+      <div class="card">
+        <div class="metric-label">
+          <span>Peak Frequency</span>
         </div>
-        <div class="mt-4 flex items-baseline gap-2">
-          <span id="val-rms" class="text-4xl font-semibold font-mono tracking-tight text-slate-100">--</span>
-          <span class="text-sm font-mono text-slate-500">g</span>
-        </div>
-      </div>
-
-      <!-- Card 3: Dominant Frequency (Hz) -->
-      <div class="rounded-2xl p-6 bg-slate-900/70 border border-slate-800/90 flex flex-col justify-between">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Frequency</span>
-          <span class="text-xs font-mono text-slate-500">FFT</span>
-        </div>
-        <div class="mt-4 flex items-baseline gap-2">
-          <span id="val-freq" class="text-4xl font-semibold font-mono tracking-tight text-slate-100">--</span>
-          <span class="text-sm font-mono text-slate-500">Hz</span>
+        <div class="metric-value">
+          <span id="valFreq">--</span><span class="metric-unit">Hz</span>
         </div>
       </div>
     </section>
 
-    <!-- 4. One Clean Live Graph -->
-    <section class="rounded-2xl p-5 sm:p-6 bg-slate-900/70 border border-slate-800/90 flex-1 flex flex-col">
-      <div class="flex items-center justify-between gap-4 mb-5">
-        <div class="flex items-center gap-4 text-xs text-slate-400">
-          <span class="inline-flex items-center gap-1.5">
-            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
-            Vibration (g)
-          </span>
-          <span class="inline-flex items-center gap-1.5">
-            <span class="w-2.5 h-2.5 rounded-full bg-sky-400"></span>
-            Speed (RPM)
-          </span>
-        </div>
-
-        <button id="btn-export-csv" type="button"
-          class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 text-slate-300 hover:text-slate-100 transition cursor-pointer">
-          Export CSV
-        </button>
+    <section class="card">
+      <div class="chart-header">
+        <h2>Live Vibration &amp; RPM</h2>
+        <span id="lastSeen" class="last-seen">No packets received yet</span>
       </div>
-
-      <div class="relative w-full h-72 sm:h-80">
+      <div class="chart-box">
         <canvas id="liveChart"></canvas>
       </div>
     </section>
   </div>
 
-  <!-- Hidden Minimal Settings Modal -->
-  <div id="settings-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-    <div class="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl overflow-hidden">
-      <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
-        <h2 class="text-sm font-semibold text-slate-100">Server &amp; Alert Settings</h2>
-        <button id="btn-close-modal" type="button" class="text-slate-400 hover:text-slate-200 p-1 cursor-pointer">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </button>
+  <!-- Background Server Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>Server &amp; Alert Settings</h3>
+      <div class="field">
+        <label for="cfgBroker">MQTT WebSocket URL</label>
+        <input id="cfgBroker" type="text" />
       </div>
-
-      <div class="p-5 space-y-4 text-xs">
-        <div>
-          <label for="in-broker" class="block text-slate-400 mb-1.5">MQTT Server URL (WSS)</label>
-          <input id="in-broker" type="text"
-            class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono text-slate-100 focus:outline-none focus:border-sky-500" />
+      <div class="field">
+        <label for="cfgTelemetry">Telemetry Topic</label>
+        <input id="cfgTelemetry" type="text" />
+      </div>
+      <div class="field">
+        <label for="cfgStatus">Status Topic</label>
+        <input id="cfgStatus" type="text" />
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="cfgWarnRms">Warning RMS (g)</label>
+          <input id="cfgWarnRms" type="number" step="0.005" />
         </div>
-
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label for="in-topic" class="block text-slate-400 mb-1.5">Telemetry Topic</label>
-            <input id="in-topic" type="text"
-              class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono text-slate-100 focus:outline-none focus:border-sky-500" />
-          </div>
-          <div>
-            <label for="in-status-topic" class="block text-slate-400 mb-1.5">Status Topic</label>
-            <input id="in-status-topic" type="text"
-              class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono text-slate-100 focus:outline-none focus:border-sky-500" />
-          </div>
-        </div>
-
-        <div class="grid grid-cols-2 gap-3 pt-1">
-          <div>
-            <label for="in-warn-rms" class="block text-slate-400 mb-1.5">Warning RMS (g)</label>
-            <input id="in-warn-rms" type="number" step="0.005" min="0"
-              class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono text-slate-100 focus:outline-none focus:border-amber-500" />
-          </div>
-          <div>
-            <label for="in-crit-rms" class="block text-slate-400 mb-1.5">Critical RMS (g)</label>
-            <input id="in-crit-rms" type="number" step="0.005" min="0"
-              class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono text-slate-100 focus:outline-none focus:border-rose-500" />
-          </div>
-          <div>
-            <label for="in-min-rpm" class="block text-slate-400 mb-1.5">Min Healthy RPM</label>
-            <input id="in-min-rpm" type="number" step="50" min="0"
-              class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono text-slate-100 focus:outline-none focus:border-sky-500" />
-          </div>
-          <div>
-            <label for="in-max-rpm" class="block text-slate-400 mb-1.5">Max Healthy RPM</label>
-            <input id="in-max-rpm" type="number" step="50" min="500"
-              class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono text-slate-100 focus:outline-none focus:border-sky-500" />
-          </div>
+        <div class="field">
+          <label for="cfgCritRms">Critical RMS (g)</label>
+          <input id="cfgCritRms" type="number" step="0.005" />
         </div>
       </div>
-
-      <div class="px-5 py-3.5 bg-slate-950/60 border-t border-slate-800 flex items-center justify-between">
-        <button id="btn-reset-cfg" type="button" class="text-xs text-slate-400 hover:text-slate-200 cursor-pointer">
-          Reset Defaults
-        </button>
-        <button id="btn-save-cfg" type="button"
-          class="px-4 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition cursor-pointer">
-          Save &amp; Reconnect
-        </button>
+      <div class="modal-actions">
+        <button id="resetCfg" class="btn">Reset</button>
+        <button id="closeCfg" class="btn">Cancel</button>
+        <button id="saveCfg" class="btn primary">Save</button>
       </div>
     </div>
   </div>
 
   <script>
-    // =========================================================================
-    // SERVER CONFIGURATION (Edit here to point to your own dedicated MQTT server)
-    // =========================================================================
-    const SERVER_CONFIG = {
+    const STORAGE_KEY = 'machine_monitor_cfg_290107';
+
+    const DEFAULT_CONFIG = {
       brokerUrl: 'wss://broker.emqx.io:8084/mqtt',
-      telemetryTopic: 'esp32/fan1/telemetry',
-      statusTopic: 'esp32/fan1/status',
-      noiseGateG: 0.015,
-      warnRmsG: 0.045,
-      critRmsG: 0.080,
-      spikeMultiplier: 2.2,
+      telemetryTopic: 'machine290107/telemetry',
+      statusTopic: 'machine290107/status',
+      warnRms: 0.045,
+      critRms: 0.080,
       minRpm: 1200,
       maxRpm: 3500,
-      signalTimeoutMs: 10000,
+      watchdogMs: 5000
     };
 
-    (() => {
-      const STORAGE_KEY = 'fan_monitor_cfg_v3';
-      const MAX_POINTS = 60;
-
-      // Load saved overrides from localStorage
-      function loadConfig() {
-        try {
-          const saved = localStorage.getItem(STORAGE_KEY);
-          return saved ? { ...SERVER_CONFIG, ...JSON.parse(saved) } : { ...SERVER_CONFIG };
-        } catch {
-          return { ...SERVER_CONFIG };
-        }
+    function loadConfig() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+        return { ...DEFAULT_CONFIG, ...saved };
+      } catch {
+        return { ...DEFAULT_CONFIG };
       }
+    }
 
-      const state = {
-        cfg: loadConfig(),
-        client: null,
-        connected: false,
-        muted: false,
-        audioCtx: null,
-        hasData: false,
-        lastPacketTs: 0,
-        watchdogTripped: false,
-        healthyRmsWindow: [],
-        baselineRms: null,
-        dismissedKey: '',
-        lastAlertKey: '',
-        lastAlertTs: 0,
-        sessionRows: [],
-      };
+    let config = loadConfig();
+    let mqttClient = null;
+    let watchdogTimer = null;
+    let hasReceivedLivePacket = false;
+    let soundEnabled = false;
+    let audioCtx = null;
+    let lastBeepAt = 0;
+    let healthyBaseline = [];
 
-      // DOM elements
-      const el = {
-        toastContainer: document.getElementById('toast-container'),
-        connPill: document.getElementById('conn-pill'),
-        connDot: document.getElementById('conn-dot'),
-        connText: document.getElementById('conn-text'),
+    // DOM Elements
+    const statusPill = document.getElementById('statusPill');
+    const statusText = document.getElementById('statusText');
+    const alertBanner = document.getElementById('alertBanner');
+    const alertTitle = document.getElementById('alertTitle');
+    const alertMsg = document.getElementById('alertMsg');
+    const valRpm = document.getElementById('valRpm');
+    const valRms = document.getElementById('valRms');
+    const valFreq = document.getElementById('valFreq');
+    const fanStateTag = document.getElementById('fanStateTag');
+    const vibStateTag = document.getElementById('vibStateTag');
+    const lastSeen = document.getElementById('lastSeen');
+    const soundBtn = document.getElementById('soundBtn');
 
-        btnSound: document.getElementById('btn-sound'),
-        iconSoundOn: document.getElementById('icon-sound-on'),
-        iconSoundOff: document.getElementById('icon-sound-off'),
-        btnSettings: document.getElementById('btn-settings'),
-
-        banner: document.getElementById('status-banner'),
-        bannerDot: document.getElementById('banner-dot'),
-        bannerTitle: document.getElementById('banner-title'),
-        bannerSub: document.getElementById('banner-sub'),
-        btnDismiss: document.getElementById('btn-dismiss'),
-
-        valRpm: document.getElementById('val-rpm'),
-        rpmSub: document.getElementById('rpm-sub'),
-        valRms: document.getElementById('val-rms'),
-        rmsSub: document.getElementById('rms-sub'),
-        valFreq: document.getElementById('val-freq'),
-
-        btnExportCsv: document.getElementById('btn-export-csv'),
-
-        modal: document.getElementById('settings-modal'),
-        btnCloseModal: document.getElementById('btn-close-modal'),
-        inBroker: document.getElementById('in-broker'),
-        inTopic: document.getElementById('in-topic'),
-        inStatusTopic: document.getElementById('in-status-topic'),
-        inWarnRms: document.getElementById('in-warn-rms'),
-        inCritRms: document.getElementById('in-crit-rms'),
-        inMinRpm: document.getElementById('in-min-rpm'),
-        inMaxRpm: document.getElementById('in-max-rpm'),
-        btnResetCfg: document.getElementById('btn-reset-cfg'),
-        btnSaveCfg: document.getElementById('btn-save-cfg'),
-      };
-
-      // Toast helper
-      function showToast(message) {
-        const div = document.createElement('div');
-        div.className = 'pointer-events-auto px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-medium text-slate-200 shadow-xl transition-opacity duration-300';
-        div.textContent = message;
-        el.toastContainer.appendChild(div);
-        setTimeout(() => {
-          div.classList.add('opacity-0');
-          setTimeout(() => div.remove(), 300);
-        }, 2800);
-      }
-
-      // Subtle Web Audio API alert tone
-      function playAlertTone(severity) {
-        if (state.muted) return;
-        try {
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          if (!state.audioCtx) state.audioCtx = new AudioCtx();
-          if (state.audioCtx.state === 'suspended') state.audioCtx.resume();
-
-          const now = state.audioCtx.currentTime;
-          const osc = state.audioCtx.createOscillator();
-          const gain = state.audioCtx.createGain();
-          osc.connect(gain);
-          gain.connect(state.audioCtx.destination);
-
-          if (severity === 'CRITICAL') {
-            osc.type = 'triangle';
-            osc.frequency.setValueAtTime(780, now);
-            osc.frequency.setValueAtTime(580, now + 0.14);
-            gain.gain.setValueAtTime(0.14, now);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
-            osc.start(now);
-            osc.stop(now + 0.36);
-          } else {
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(520, now);
-            gain.gain.setValueAtTime(0.11, now);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
-            osc.start(now);
-            osc.stop(now + 0.25);
-          }
-        } catch {
-          // Ignore audio context restriction before user gesture
-        }
-      }
-
-      // Connection pill UI
-      function setConnectionUI(mode) {
-        if (mode === 'online') {
-          el.connPill.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-slate-900 border border-slate-800 text-emerald-400';
-          el.connDot.className = 'w-2 h-2 rounded-full bg-emerald-400';
-          el.connText.textContent = 'Online';
-        } else if (mode === 'connecting') {
-          el.connPill.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-slate-900 border border-slate-800 text-amber-400';
-          el.connDot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
-          el.connText.textContent = 'Connecting...';
-        } else {
-          el.connPill.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-slate-900 border border-slate-800 text-rose-400';
-          el.connDot.className = 'w-2 h-2 rounded-full bg-rose-500';
-          el.connText.textContent = 'Offline';
-        }
-      }
-
-      // Dynamic Warning Banner UI
-      function setBanner(level, title, sub = '') {
-        if (level === 'CRITICAL') {
-          el.banner.className = 'rounded-2xl px-5 py-4 bg-rose-950/80 border border-rose-500/50 flex items-center justify-between gap-4 transition-colors duration-200';
-          el.bannerDot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0';
-          el.bannerTitle.className = 'text-sm font-semibold text-rose-100 truncate';
-          el.bannerSub.className = 'text-xs text-rose-200/80 truncate mt-0.5';
-          el.btnDismiss.classList.remove('hidden');
-        } else if (level === 'WARNING') {
-          el.banner.className = 'rounded-2xl px-5 py-4 bg-amber-950/70 border border-amber-500/50 flex items-center justify-between gap-4 transition-colors duration-200';
-          el.bannerDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0';
-          el.bannerTitle.className = 'text-sm font-semibold text-amber-100 truncate';
-          el.bannerSub.className = 'text-xs text-amber-200/80 truncate mt-0.5';
-          el.btnDismiss.classList.remove('hidden');
-        } else if (level === 'NORMAL') {
-          el.banner.className = 'rounded-2xl px-5 py-4 bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-4 transition-colors duration-200';
-          el.bannerDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0';
-          el.bannerTitle.className = 'text-sm font-medium text-slate-200 truncate';
-          el.bannerSub.className = 'text-xs text-slate-400 truncate mt-0.5';
-          el.btnDismiss.classList.add('hidden');
-        } else {
-          el.banner.className = 'rounded-2xl px-5 py-4 bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-4 transition-colors duration-200';
-          el.bannerDot.className = 'w-2.5 h-2.5 rounded-full bg-slate-500 shrink-0';
-          el.bannerTitle.className = 'text-sm font-medium text-slate-300 truncate';
-          el.bannerSub.className = 'text-xs text-slate-500 truncate mt-0.5';
-          el.btnDismiss.classList.add('hidden');
-        }
-
-        el.bannerTitle.textContent = title;
-        if (sub) {
-          el.bannerSub.textContent = sub;
-          el.bannerSub.classList.remove('hidden');
-        } else {
-          el.bannerSub.classList.add('hidden');
-        }
-      }
-
-      // Dual-Axis Smooth Chart.js Setup
-      Chart.defaults.color = '#64748b';
-      Chart.defaults.font.family = "'JetBrains Mono', monospace";
-      Chart.defaults.font.size = 11;
-
-      const liveChart = new Chart(document.getElementById('liveChart').getContext('2d'), {
-        type: 'line',
-        data: {
-          labels: [],
-          datasets: [
-            {
-              label: 'Vibration (g)',
-              data: [],
-              yAxisID: 'yRms',
-              borderColor: '#34d399',
-              backgroundColor: 'rgba(52, 211, 153, 0.08)',
-              borderWidth: 2,
-              pointRadius: 0,
-              fill: true,
-              tension: 0.35,
-            },
-            {
-              label: 'Speed (RPM)',
-              data: [],
-              yAxisID: 'yRpm',
-              borderColor: '#38bdf8',
-              backgroundColor: 'transparent',
-              borderWidth: 2,
-              pointRadius: 0,
-              fill: false,
-              tension: 0.35,
-            },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          animation: false,
-          interaction: { mode: 'index', intersect: false },
-          plugins: {
-            legend: { display: false },
-            tooltip: {
-              backgroundColor: '#0f172a',
-              borderColor: '#1e293b',
-              borderWidth: 1,
-              titleColor: '#94a3b8',
-              bodyColor: '#f1f5f9',
-            },
+    // Chart Setup
+    const MAX_POINTS = 40;
+    const ctx = document.getElementById('liveChart').getContext('2d');
+    const liveChart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          {
+            label: 'Vibration (g)',
+            data: [],
+            borderColor: '#3b82f6',
+            backgroundColor: 'rgba(59, 130, 246, 0.12)',
+            fill: true,
+            tension: 0.3,
+            pointRadius: 0,
+            borderWidth: 2,
+            yAxisID: 'yRms'
           },
-          scales: {
-            x: {
-              grid: { color: 'rgba(30, 41, 59, 0.5)' },
-              ticks: { maxTicksLimit: 6 },
-            },
-            yRms: {
-              type: 'linear',
-              position: 'left',
-              beginAtZero: true,
-              suggestedMax: 0.1,
-              grid: { color: 'rgba(30, 41, 59, 0.5)' },
-              title: { display: true, text: 'RMS (g)', color: '#34d399' },
-            },
-            yRpm: {
-              type: 'linear',
-              position: 'right',
-              beginAtZero: true,
-              suggestedMax: 3600,
-              grid: { drawOnChartArea: false },
-              title: { display: true, text: 'RPM', color: '#38bdf8' },
-            },
-          },
+          {
+            label: 'Fan RPM',
+            data: [],
+            borderColor: '#22c55e',
+            borderDash: [4, 4],
+            fill: false,
+            tension: 0.3,
+            pointRadius: 0,
+            borderWidth: 2,
+            yAxisID: 'yRpm'
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { labels: { color: '#9ca3af', boxWidth: 12 } }
         },
-      });
-
-      // Handle Incoming Telemetry JSON
-      function handleTelemetry(data) {
-        const now = new Date();
-        const timeStr = now.toLocaleTimeString('en-GB', { hour12: false });
-
-        state.hasData = true;
-        state.lastPacketTs = Date.now();
-        state.watchdogTripped = false;
-
-        const rms = Number(data.rms_g) || 0;
-        const freq = Number(data.freq_hz) || 0;
-        const rawRpm = Math.round(Number(data.rpm) || 0);
-        const isIdle = rms < state.cfg.noiseGateG;
-        const rpm = isIdle ? 0 : rawRpm;
-        const displayFreq = isIdle ? 0 : freq;
-
-        // Update 3 Metric Cards
-        el.valRpm.textContent = rpm.toLocaleString();
-        el.rpmSub.textContent = isIdle ? 'Idle' : '';
-        el.valRms.textContent = rms.toFixed(4);
-        el.valFreq.textContent = displayFreq.toFixed(2);
-
-        // Evaluate Anomalies
-        let alertLevel = isIdle ? 'IDLE' : 'NORMAL';
-        let alertTitle = isIdle ? 'Fan Idle — Waiting for motion' : 'System Normal';
-        let alertSub = '';
-
-        if (!isIdle) {
-          if (rms >= state.cfg.critRmsG) {
-            alertLevel = 'CRITICAL';
-            alertTitle = 'Critical Vibration Detected';
-            alertSub = `RMS ${rms.toFixed(4)} g exceeded critical limit (${state.cfg.critRmsG} g)`;
-          } else if (rms >= state.cfg.warnRmsG) {
-            alertLevel = 'WARNING';
-            alertTitle = 'High Vibration Warning';
-            alertSub = `RMS ${rms.toFixed(4)} g exceeded warning limit (${state.cfg.warnRmsG} g)`;
-          } else if (state.baselineRms !== null && rms > state.baselineRms * state.cfg.spikeMultiplier) {
-            alertLevel = 'WARNING';
-            alertTitle = 'Sudden Vibration Spike';
-            alertSub = `RMS ${rms.toFixed(4)} g jumped >${state.cfg.spikeMultiplier}x above baseline (${state.baselineRms.toFixed(4)} g)`;
-          } else if (rpm > 0 && rpm < state.cfg.minRpm) {
-            alertLevel = 'WARNING';
-            alertTitle = 'Abnormal Fan Speed (Low RPM)';
-            alertSub = `${rpm} RPM is below healthy minimum (${state.cfg.minRpm} RPM)`;
-          } else if (rpm > state.cfg.maxRpm) {
-            alertLevel = 'WARNING';
-            alertTitle = 'Abnormal Fan Speed (Overspeed)';
-            alertSub = `${rpm} RPM exceeded healthy maximum (${state.cfg.maxRpm} RPM)`;
+        scales: {
+          x: {
+            ticks: { color: '#6b7280', maxTicksLimit: 6 },
+            grid: { color: 'rgba(255,255,255,0.04)' }
+          },
+          yRms: {
+            type: 'linear',
+            position: 'left',
+            beginAtZero: true,
+            suggestedMax: 0.1,
+            ticks: { color: '#93c5fd' },
+            grid: { color: 'rgba(255,255,255,0.06)' },
+            title: { display: true, text: 'RMS (g)', color: '#93c5fd' }
+          },
+          yRpm: {
+            type: 'linear',
+            position: 'right',
+            beginAtZero: true,
+            suggestedMax: 3000,
+            ticks: { color: '#86efac' },
+            grid: { drawOnChartArea: false },
+            title: { display: true, text: 'RPM', color: '#86efac' }
           }
-
-          // Update rolling 10-sample healthy baseline
-          if (alertLevel === 'NORMAL') {
-            state.healthyRmsWindow.push(rms);
-            if (state.healthyRmsWindow.length > 10) state.healthyRmsWindow.shift();
-            const sum = state.healthyRmsWindow.reduce((a, b) => a + b, 0);
-            state.baselineRms = sum / state.healthyRmsWindow.length;
-            state.dismissedKey = '';
-          }
-        } else {
-          state.dismissedKey = '';
-        }
-
-        // Render Banner & Trigger Audio Alert if new anomaly
-        const alertKey = `${alertLevel}:${alertTitle}`;
-        if (alertLevel === 'CRITICAL' || alertLevel === 'WARNING') {
-          if (state.dismissedKey !== alertKey) {
-            setBanner(alertLevel, alertTitle, alertSub);
-          }
-          const nowMs = Date.now();
-          if (alertKey !== state.lastAlertKey || nowMs - state.lastAlertTs > 4000) {
-            state.lastAlertKey = alertKey;
-            state.lastAlertTs = nowMs;
-            playAlertTone(alertLevel);
-          }
-        } else {
-          setBanner(alertLevel, alertTitle, alertSub);
-        }
-
-        // Update Live Chart
-        liveChart.data.labels.push(timeStr);
-        liveChart.data.datasets[0].data.push(rms);
-        liveChart.data.datasets[1].data.push(rpm);
-
-        if (liveChart.data.labels.length > MAX_POINTS) {
-          liveChart.data.labels.shift();
-          liveChart.data.datasets[0].data.shift();
-          liveChart.data.datasets[1].data.shift();
-        }
-        liveChart.update('none');
-
-        // Record for CSV Export
-        state.sessionRows.push({
-          timestamp: now.toISOString(),
-          rpm,
-          rms_g: rms.toFixed(4),
-          freq_hz: displayFreq.toFixed(2),
-          state: alertLevel,
-        });
-      }
-
-      // 10-Second Signal Loss Watchdog
-      setInterval(() => {
-        if (!state.connected || !state.hasData || state.watchdogTripped) return;
-        if (Date.now() - state.lastPacketTs > state.cfg.signalTimeoutMs) {
-          state.watchdogTripped = true;
-          setBanner('CRITICAL', 'Signal Lost', 'No telemetry received from ESP32 for over 10 seconds');
-          playAlertTone('CRITICAL');
-        }
-      }, 1000);
-
-      // Auto-Connect to MQTT Broker
-      function connectMqtt() {
-        if (state.client) {
-          try { state.client.end(true); } catch {}
-          state.client = null;
-        }
-
-        state.connected = false;
-        setConnectionUI('connecting');
-
-        const opts = {
-          clientId: 'fan_mon_' + Math.random().toString(16).slice(2, 10),
-          clean: true,
-          connectTimeout: 8000,
-          reconnectPeriod: 4000,
-        };
-
-        try {
-          state.client = mqtt.connect(state.cfg.brokerUrl, opts);
-
-          state.client.on('connect', () => {
-            state.connected = true;
-            setConnectionUI('online');
-            const topics = [state.cfg.telemetryTopic];
-            if (state.cfg.statusTopic) topics.push(state.cfg.statusTopic);
-            state.client.subscribe(topics);
-          });
-
-          state.client.on('message', (topic, payload) => {
-            const text = payload.toString().trim();
-
-            if (state.cfg.statusTopic && topic === state.cfg.statusTopic) {
-              if (text.toLowerCase() === 'offline') {
-                setBanner('CRITICAL', 'Device Offline', 'ESP32 disconnected unexpectedly');
-                playAlertTone('CRITICAL');
-              }
-              return;
-            }
-
-            if (topic === state.cfg.telemetryTopic) {
-              try {
-                handleTelemetry(JSON.parse(text));
-              } catch {
-                // Ignore malformed payloads
-              }
-            }
-          });
-
-          state.client.on('close', () => {
-            state.connected = false;
-            setConnectionUI('offline');
-          });
-
-          state.client.on('error', () => {
-            setConnectionUI('offline');
-          });
-        } catch {
-          setConnectionUI('offline');
         }
       }
+    });
 
-      // UI Events
-      el.btnSound.addEventListener('click', () => {
-        state.muted = !state.muted;
-        el.iconSoundOn.classList.toggle('hidden', state.muted);
-        el.iconSoundOff.classList.toggle('hidden', !state.muted);
-        showToast(state.muted ? 'Alert sound muted' : 'Alert sound unmuted');
+    function setStatus(state, label) {
+      statusPill.className = 'status-pill ' + state;
+      statusText.textContent = label;
+    }
+
+    function playBeep(isCritical) {
+      if (!soundEnabled) return;
+      const now = Date.now();
+      if (now - lastBeepAt < 3000) return;
+      lastBeepAt = now;
+
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = isCritical ? 'sawtooth' : 'sine';
+        osc.frequency.value = isCritical ? 880 : 620;
+        gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.35);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.35);
+      } catch {}
+    }
+
+    function showAlert(level, title, message) {
+      alertBanner.className = 'alert-banner show ' + level;
+      alertTitle.textContent = title;
+      alertMsg.textContent = message;
+      playBeep(level === 'critical');
+    }
+
+    function clearAlert() {
+      alertBanner.className = 'alert-banner';
+    }
+
+    function resetWatchdog() {
+      clearTimeout(watchdogTimer);
+      watchdogTimer = setTimeout(() => {
+        if (hasReceivedLivePacket) {
+          setStatus('offline', 'ESP32 Offline');
+          fanStateTag.className = 'state-tag crit';
+          fanStateTag.textContent = 'SIGNAL LOST';
+          showAlert('critical', 'ESP32 Signal Lost', 'No telemetry received for over 5 seconds.');
+        }
+      }, config.watchdogMs);
+    }
+
+    function evaluateAnomalies(rms, rpm, status) {
+      const avgBase = healthyBaseline.length >= 6
+        ? healthyBaseline.reduce((a, b) => a + b, 0) / healthyBaseline.length
+        : null;
+
+      if (rms >= config.critRms) {
+        vibStateTag.className = 'state-tag crit';
+        vibStateTag.textContent = 'CRITICAL';
+        showAlert('critical', 'Critical Vibration Detected', `RMS reached ${rms.toFixed(4)} g (limit: ${config.critRms} g).`);
+        return;
+      }
+
+      if (avgBase && rms > 0.030 && rms > avgBase * 2.2) {
+        vibStateTag.className = 'state-tag crit';
+        vibStateTag.textContent = 'SPIKE';
+        showAlert('critical', 'Sudden Vibration Spike', `Vibration jumped to ${rms.toFixed(4)} g vs ${avgBase.toFixed(4)} g baseline.`);
+        return;
+      }
+
+      if (rms >= config.warnRms) {
+        vibStateTag.className = 'state-tag warn';
+        vibStateTag.textContent = 'ELEVATED';
+        showAlert('warning', 'High Vibration Warning', `RMS is ${rms.toFixed(4)} g (warning level: ${config.warnRms} g).`);
+        return;
+      }
+
+      if (status === 'OK' && rpm > 0 && (rpm < config.minRpm || rpm > config.maxRpm)) {
+        vibStateTag.className = 'state-tag warn';
+        vibStateTag.textContent = 'SPEED FAULT';
+        showAlert('warning', 'Abnormal Fan Speed', `RPM is ${Math.round(rpm)} (normal range: ${config.minRpm}–${config.maxRpm}).`);
+        return;
+      }
+
+      // Healthy state
+      clearAlert();
+      if (status === 'OK') {
+        vibStateTag.className = 'state-tag ok';
+        vibStateTag.textContent = 'NORMAL';
+        healthyBaseline.push(rms);
+        if (healthyBaseline.length > 10) healthyBaseline.shift();
+      } else {
+        vibStateTag.className = 'state-tag';
+        vibStateTag.textContent = 'IDLE';
+      }
+    }
+
+    function handleTelemetry(data) {
+      const rms = Number(data.rms_g) || 0;
+      const freq = Number(data.freq_hz) || 0;
+      const rpm = Number(data.rpm) || 0;
+      const status = data.status || (rms >= 0.015 ? 'OK' : 'IDLE');
+
+      hasReceivedLivePacket = true;
+      setStatus('online', 'ESP32 Online');
+      resetWatchdog();
+
+      valRpm.textContent = Math.round(rpm);
+      valRms.textContent = rms.toFixed(4);
+      valFreq.textContent = freq.toFixed(1);
+
+      fanStateTag.className = status === 'OK' ? 'state-tag ok' : 'state-tag';
+      fanStateTag.textContent = status === 'OK' ? 'RUNNING' : 'IDLE';
+
+      const timeLabel = new Date().toLocaleTimeString([], { hour12: false });
+      lastSeen.textContent = 'Updated ' + timeLabel;
+
+      evaluateAnomalies(rms, rpm, status);
+
+      liveChart.data.labels.push(timeLabel);
+      liveChart.data.datasets[0].data.push(rms);
+      liveChart.data.datasets[1].data.push(rpm);
+
+      if (liveChart.data.labels.length > MAX_POINTS) {
+        liveChart.data.labels.shift();
+        liveChart.data.datasets[0].data.shift();
+        liveChart.data.datasets[1].data.shift();
+      }
+      liveChart.update('none');
+    }
+
+    function connectMqtt() {
+      if (mqttClient) {
+        mqttClient.end(true);
+        mqttClient = null;
+      }
+      clearTimeout(watchdogTimer);
+      hasReceivedLivePacket = false;
+      healthyBaseline = [];
+      setStatus('waiting', 'Connecting...');
+
+      mqttClient = mqtt.connect(config.brokerUrl, {
+        clean: true,
+        connectTimeout: 5000,
+        reconnectPeriod: 3000
       });
 
-      el.btnDismiss.addEventListener('click', () => {
-        state.dismissedKey = state.lastAlertKey;
-        setBanner('IDLE', 'Alert acknowledged — Monitoring continues');
+      mqttClient.on('connect', () => {
+        setStatus('waiting', 'Waiting for ESP32');
+        mqttClient.subscribe([config.telemetryTopic, config.statusTopic]);
       });
 
-      el.btnExportCsv.addEventListener('click', () => {
-        if (state.sessionRows.length === 0) {
-          showToast('No live data recorded yet');
+      mqttClient.on('reconnect', () => {
+        setStatus('waiting', 'Reconnecting...');
+      });
+
+      mqttClient.on('offline', () => {
+        setStatus('offline', 'Broker Offline');
+      });
+
+      mqttClient.on('message', (topic, payload, packet) => {
+        // Ignore stale retained messages so dashboard never shows false Online
+        if (packet && packet.retain) return;
+
+        const msg = payload.toString().trim();
+
+        if (topic === config.statusTopic) {
+          if (msg.toLowerCase() === 'offline') {
+            clearTimeout(watchdogTimer);
+            setStatus('offline', 'ESP32 Offline');
+            fanStateTag.className = 'state-tag crit';
+            fanStateTag.textContent = 'OFFLINE';
+            showAlert('critical', 'ESP32 Disconnected', 'Device reported offline via Last Will.');
+          }
           return;
         }
-        const header = 'Timestamp,RPM,RMS_g,Freq_Hz,State\n';
-        const rows = state.sessionRows
-          .map((r) => `${r.timestamp},${r.rpm},${r.rms_g},${r.freq_hz},${r.state}`)
-          .join('\n');
-        const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `fan_telemetry_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        showToast(`Exported ${state.sessionRows.length} readings`);
-      });
 
-      // Settings Modal Logic
-      function openModal() {
-        el.inBroker.value = state.cfg.brokerUrl;
-        el.inTopic.value = state.cfg.telemetryTopic;
-        el.inStatusTopic.value = state.cfg.statusTopic;
-        el.inWarnRms.value = state.cfg.warnRmsG;
-        el.inCritRms.value = state.cfg.critRmsG;
-        el.inMinRpm.value = state.cfg.minRpm;
-        el.inMaxRpm.value = state.cfg.maxRpm;
-        el.modal.classList.remove('hidden');
-        el.modal.classList.add('flex');
+        if (topic === config.telemetryTopic) {
+          try {
+            handleTelemetry(JSON.parse(msg));
+          } catch {}
+        }
+      });
+    }
+
+    // Controls
+    document.getElementById('dismissAlert').onclick = clearAlert;
+
+    soundBtn.onclick = () => {
+      soundEnabled = !soundEnabled;
+      soundBtn.textContent = soundEnabled ? '🔔' : '🔇';
+      soundBtn.classList.toggle('active', soundEnabled);
+      if (soundEnabled && !audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       }
+    };
 
-      function closeModal() {
-        el.modal.classList.add('hidden');
-        el.modal.classList.remove('flex');
-      }
+    const modal = document.getElementById('settingsModal');
+    document.getElementById('settingsBtn').onclick = () => {
+      document.getElementById('cfgBroker').value = config.brokerUrl;
+      document.getElementById('cfgTelemetry').value = config.telemetryTopic;
+      document.getElementById('cfgStatus').value = config.statusTopic;
+      document.getElementById('cfgWarnRms').value = config.warnRms;
+      document.getElementById('cfgCritRms').value = config.critRms;
+      modal.classList.add('open');
+    };
 
-      el.btnSettings.addEventListener('click', openModal);
-      el.btnCloseModal.addEventListener('click', closeModal);
-      el.modal.addEventListener('click', (e) => {
-        if (e.target === el.modal) closeModal();
-      });
+    document.getElementById('closeCfg').onclick = () => modal.classList.remove('open');
 
-      el.btnSaveCfg.addEventListener('click', () => {
-        state.cfg = {
-          ...state.cfg,
-          brokerUrl: el.inBroker.value.trim() || SERVER_CONFIG.brokerUrl,
-          telemetryTopic: el.inTopic.value.trim() || SERVER_CONFIG.telemetryTopic,
-          statusTopic: el.inStatusTopic.value.trim(),
-          warnRmsG: parseFloat(el.inWarnRms.value) || SERVER_CONFIG.warnRmsG,
-          critRmsG: parseFloat(el.inCritRms.value) || SERVER_CONFIG.critRmsG,
-          minRpm: parseInt(el.inMinRpm.value, 10) || SERVER_CONFIG.minRpm,
-          maxRpm: parseInt(el.inMaxRpm.value, 10) || SERVER_CONFIG.maxRpm,
-        };
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.cfg));
-        closeModal();
-        connectMqtt();
-        showToast('Settings saved & reconnecting');
-      });
-
-      el.btnResetCfg.addEventListener('click', () => {
-        state.cfg = { ...SERVER_CONFIG };
-        localStorage.removeItem(STORAGE_KEY);
-        openModal();
-        showToast('Defaults restored');
-      });
-
-      // Auto-connect on page load
+    document.getElementById('saveCfg').onclick = () => {
+      config = {
+        ...config,
+        brokerUrl: document.getElementById('cfgBroker').value.trim() || DEFAULT_CONFIG.brokerUrl,
+        telemetryTopic: document.getElementById('cfgTelemetry').value.trim() || DEFAULT_CONFIG.telemetryTopic,
+        statusTopic: document.getElementById('cfgStatus').value.trim() || DEFAULT_CONFIG.statusTopic,
+        warnRms: parseFloat(document.getElementById('cfgWarnRms').value) || DEFAULT_CONFIG.warnRms,
+        critRms: parseFloat(document.getElementById('cfgCritRms').value) || DEFAULT_CONFIG.critRms
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+      modal.classList.remove('open');
       connectMqtt();
-    })();
+    };
+
+    document.getElementById('resetCfg').onclick = () => {
+      localStorage.removeItem(STORAGE_KEY);
+      config = { ...DEFAULT_CONFIG };
+      modal.classList.remove('open');
+      connectMqtt();
+    };
+
+    connectMqtt();
   </script>
 </body>
 </html>
